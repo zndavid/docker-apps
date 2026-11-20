@@ -12,7 +12,7 @@ source directory silently.
 | qBittorrent | `torrents/` | `/data/torrents` |
 | Radarr / Sonarr | Entire shared root | `/data` |
 | Bazarr | `media/` | `/data/media` |
-| Jellyfin | `media/` (read only) | `/data/media` |
+| Jellyfin | `media/` (read/write, permits deletion through Jellyfin clients) | `/data/media` |
 
 Arr imports now cross directories within a single `/data` mount, rather than
 crossing separate `/downloads` and `/movies` or `/tv` mounts. Hardlinks also

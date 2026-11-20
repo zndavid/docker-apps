@@ -243,6 +243,7 @@ services:
 
   prowlarr:
     <<: *service-defaults
+    mac_address: "02:42:ac:1d:01:03"
     image: ghcr.io/linuxserver/prowlarr:latest
     container_name: prowlarr
     environment: *common-env
@@ -290,7 +291,7 @@ services:
       - type: bind
         source: ${MEDIA_STACK_DATA_ROOT:?Set MEDIA_STACK_DATA_ROOT after storage migration}/media
         target: /data/media
-        read_only: true
+        read_only: false
         bind:
           create_host_path: false
     ports:
@@ -324,6 +325,7 @@ services:
 
   cloudflared:
     <<: *service-defaults
+    mac_address: "02:42:ac:1d:01:02"
     image: cloudflare/cloudflared:latest
     container_name: cloudflared
     command: tunnel --no-autoupdate run
