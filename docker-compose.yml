@@ -94,15 +94,13 @@ services:
   # stale peer connections after that event, so restart only qBittorrent once
   # the rebuilt tunnel is healthy. This helper has no network access.
   qbittorrent-recovery:
-    image: docker:27-cli
+    image: docker:29-cli
     container_name: qbittorrent-recovery
     restart: unless-stopped
     network_mode: none
     depends_on:
       gluetun:
         condition: service_healthy
-      qbittorrent:
-        condition: service_started
     security_opt:
       - no-new-privileges:true
     environment:
@@ -146,8 +144,29 @@ services:
             "$$GLUETUN_CONTAINER" 2>/dev/null || true
         }
 
-        qbittorrent_running() {
-          [ "$$(docker inspect --format '{{.State.Running}}' "$$QBITTORRENT_CONTAINER" 2>/dev/null || true)" = "true" ]
+        recover_qbittorrent() {
+          initial="$$1"
+          vpn_id="$$(docker inspect --format '{{.Id}}' "$$GLUETUN_CONTAINER" 2>/dev/null)" || return 0
+          details="$$(docker inspect --format '{{.Id}}|{{.HostConfig.NetworkMode}}|{{.State.Status}}|{{.State.Error}}' "$$QBITTORRENT_CONTAINER" 2>/dev/null)" || return 0
+          IFS='|' read -r torrent_id network state error <<EOF
+        $$details
+        EOF
+
+          if [ "$$network" != "container:$$vpn_id" ]; then
+            log "qBittorrent does not share the current Gluetun network; recovery skipped"
+          elif [ "$$state" = "exited" ] && [ "$$error" = "cannot join network of a non running container: $$vpn_id" ]; then
+            log "Retrying qBittorrent startup after Gluetun became healthy"
+            if ! docker start "$$torrent_id" >/dev/null; then
+              log "qBittorrent startup retry failed"
+            fi
+          elif [ "$$state" = "running" ] && [ "$$initial" = "no" ]; then
+            log "Restarting qBittorrent after VPN recovery"
+            if docker restart -t 30 "$$torrent_id" >/dev/null; then
+              log "qBittorrent restarted successfully"
+            else
+              log "qBittorrent restart failed"
+            fi
+          fi
         }
 
         last_marker=""
@@ -160,15 +179,18 @@ services:
           fi
         done
 
+        initial=yes
         log "Recovery watcher armed; initial marker=$${last_marker}"
 
         while :; do
           current_marker="$$(read_marker)"
 
-          if [ -n "$$current_marker" ] && [ "$$current_marker" != "$$last_marker" ]; then
+          if [ "$$initial" = "yes" ] || { [ -n "$$current_marker" ] && [ "$$current_marker" != "$$last_marker" ]; }; then
             last_marker="$$current_marker"
-            log "Detected Gluetun VPN reconnect; waiting $${RECOVERY_DELAY}s before qBittorrent recovery"
-            sleep "$$RECOVERY_DELAY"
+            if [ "$$initial" = "no" ]; then
+              log "Detected Gluetun VPN reconnect; waiting $${RECOVERY_DELAY}s before qBittorrent recovery"
+              sleep "$$RECOVERY_DELAY"
+            fi
 
             waited=0
             while [ "$$(gluetun_health)" != "healthy" ] && [ "$$waited" -lt "$$HEALTH_WAIT_TIMEOUT" ]; do
@@ -177,20 +199,11 @@ services:
             done
 
             if [ "$$(gluetun_health)" != "healthy" ]; then
-              log "Gluetun did not become healthy within $${HEALTH_WAIT_TIMEOUT}s; qBittorrent restart skipped"
-              continue
-            fi
-
-            if qbittorrent_running; then
-              log "Restarting qBittorrent after VPN recovery"
-              if docker restart -t 30 "$$QBITTORRENT_CONTAINER" >/dev/null; then
-                log "qBittorrent restarted successfully"
-              else
-                log "qBittorrent restart failed"
-              fi
+              log "Gluetun did not become healthy within $${HEALTH_WAIT_TIMEOUT}s; qBittorrent recovery skipped"
             else
-              log "qBittorrent is not running; leaving it stopped"
+              recover_qbittorrent "$$initial"
             fi
+            initial=no
           fi
 
           sleep "$$POLL_INTERVAL"
@@ -221,7 +234,9 @@ services:
 
   radarr:
     <<: *service-defaults
-    image: ghcr.io/linuxserver/radarr:latest
+    # WUD can retain a generated MAC when it recreates a container on another IP.
+    mac_address: "02:42:ac:1d:01:04"
+    image: lscr.io/linuxserver/radarr:latest
     container_name: radarr
     environment: *common-env
     volumes:
@@ -283,6 +298,7 @@ services:
 
   jellyfin:
     <<: *service-defaults
+    mac_address: "02:42:ac:1d:01:05"
     image: ghcr.io/linuxserver/jellyfin:latest
     container_name: jellyfin
     environment: *common-env
@@ -338,7 +354,7 @@ services:
   # eligible containers. The VPN namespace pair and WUD itself stay Git-managed.
   # Track container replacements through Docker events; startup scans stay off.
   wud:
-    image: getwud/wud:9.5.0
+    image: getwud/wud:9.11.0
     container_name: wud
     restart: unless-stopped
     networks:
