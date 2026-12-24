@@ -19,7 +19,11 @@ The `qbittorrent-recovery` helper watches that marker. On a new VPN-up event it:
 3. checks that qBittorrent is currently running;
 4. restarts only the qBittorrent container.
 
-If qBittorrent was deliberately stopped, the helper leaves it stopped.
+The helper also checks on startup. If Docker recorded that qBittorrent failed
+to start because its Gluetun container was stopped, the helper retries once
+after Gluetun is healthy. This also applies when the failure is found after a
+VPN-up event. The stored network target must match the current Gluetun container
+ID. Deliberate stops and other startup errors are left alone.
 
 The helper has `network_mode: none`. It only receives read-only access to the Gluetun config directory and access to the Docker socket so it can inspect Gluetun and restart qBittorrent.
 
@@ -45,7 +49,9 @@ Check the watcher:
 docker logs -f qbittorrent-recovery
 ```
 
-Normal startup should show that the watcher found the initial marker and armed itself without restarting qBittorrent.
+Normal startup shows that the watcher armed itself without restarting a
+running qBittorrent. When it recovers the startup-order failure, it logs
+`Retrying qBittorrent startup after Gluetun became healthy`.
 
 After a later Gluetun VPN reconnect, the expected log sequence is similar to:
 
